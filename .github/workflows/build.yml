@@ -23,7 +23,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate Wednesday v3 AI App
+      - name: Generate Wednesday v3.1 AI App
         run: |
           mkdir -p app/src/main/java/com/example/wednesday
           mkdir -p app/src/main/res/xml
@@ -71,8 +71,8 @@ jobs:
                   applicationId "com.example.wednesday"
                   minSdk 24
                   targetSdk 34
-                  versionCode 3
-                  versionName "3.0"
+                  versionCode 4
+                  versionName "3.1"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -256,7 +256,6 @@ jobs:
               private val handler = Handler(Looper.getMainLooper())
               private var isSpeaking = false
               private var currentLang = "hi-IN"
-              private val defaultApiKey = ""
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -271,7 +270,7 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "WEDNESDAY AI v3.0"
+                      text = "WEDNESDAY AI v3.1"
                       textSize = 28f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -289,7 +288,7 @@ jobs:
                       hint = "Paste Gemini API Key here"
                       setHintTextColor(Color.GRAY)
                       setTextColor(Color.WHITE)
-                      setText(prefs.getString("api_key", defaultApiKey))
+                      setText(prefs.getString("api_key", ""))
                   }
 
                   val saveKeyBtn = Button(this).apply {
@@ -358,6 +357,7 @@ jobs:
                       })
                   }
               }
+
               private fun speak(text: String) {
                   isSpeaking = true
                   runOnUiThread { statusText.text = "Wednesday: $text" }
@@ -398,7 +398,7 @@ jobs:
               }
 
               private fun askGemini(userSpeech: String) {
-                  val apiKey = getSharedPreferences("wednesday_prefs", MODE_PRIVATE).getString("api_key", defaultApiKey) ?: ""
+                  val apiKey = getSharedPreferences("wednesday_prefs", MODE_PRIVATE).getString("api_key", "")?.trim() ?: ""
                   if (apiKey.isEmpty()) {
                       speak("Please paste your Gemini API key first, sir.")
                       return
@@ -406,17 +406,18 @@ jobs:
 
                   thread {
                       try {
-                          val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
+                          val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
                           val conn = (url.openConnection() as HttpURLConnection).apply {
                               requestMethod = "POST"
                               setRequestProperty("Content-Type", "application/json")
+                              setRequestProperty("x-goog-api-key", apiKey)
                               doOutput = true
                           }
 
                           val systemPrompt = """
                               You are Wednesday, a smart female AI assistant like Jarvis. Call the user "sir".
                               You understand and speak Hindi (in Devanagari), Gujarati (in Gujarati script), and English. Reply in the same language the user used.
-                              Always return ONLY valid JSON with no markdown, in this exact format:
+                              Always return ONLY valid JSON in this exact format:
                               {"reply": "your spoken response here", "action": "ACTION_NAME", "target": "value"}
                               Allowed actions:
                               - NONE (just talking, answering questions, telling stories)
@@ -434,9 +435,23 @@ jobs:
                               put("contents", JSONArray().put(JSONObject().apply {
                                   put("parts", JSONArray().put(JSONObject().put("text", "$systemPrompt\n\nUser said: $userSpeech")))
                               }))
+                              put("generationConfig", JSONObject().apply {
+                                  put("responseMimeType", "application/json")
+                              })
                           }
 
                           OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+
+                          val code = conn.responseCode
+                          if (code != 200) {
+                              val err = conn.errorStream?.bufferedReader()?.readText() ?: "HTTP $code"
+                              runOnUiThread {
+                                  statusText.text = "Error $code: ${err.take(150)}"
+                                  speak("Sir, API error $code")
+                              }
+                              return@thread
+                          }
+
                           val responseText = conn.inputStream.bufferedReader().readText()
                           val rawText = JSONObject(responseText)
                               .getJSONArray("candidates").getJSONObject(0)
@@ -455,6 +470,7 @@ jobs:
                           }
                       } catch (e: Exception) {
                           runOnUiThread {
+                              statusText.text = "Error: ${e.message}"
                               speak("Sorry sir, I had a connection issue.")
                           }
                       }
@@ -536,5 +552,5 @@ jobs:
       - name: Upload Wednesday APK
         uses: actions/upload-artifact@v4
         with:
-          name: Wednesday-APK-v3-AI
+          name: Wednesday-APK-v3.1-AI
           path: app/build/outputs/apk/debug/app-debug.apk
