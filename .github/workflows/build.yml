@@ -23,26 +23,13 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate Wednesday v4 Final Silent AI
+      - name: Generate Wednesday v4 Final
         run: |
-          mkdir -p app/src/main/java/com/example/wednesday
-          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/java/com/example/wednesday app/src/main/res/xml
 
           cat << 'EOF' > settings.gradle
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
           rootProject.name = "Wednesday"
           include ':app'
           EOF
@@ -74,13 +61,8 @@ jobs:
                   versionCode 6
                   versionName "4.0"
               }
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-              kotlinOptions {
-                  jvmTarget = '17'
-              }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = '17' }
           }
           dependencies {
               implementation 'androidx.core:core-ktx:1.13.1'
@@ -91,11 +73,8 @@ jobs:
           cat << 'EOF' > app/src/main/res/xml/service_config.xml
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeAllMask"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:canPerformGestures="true"
-              android:canRetrieveWindowContent="true"
-              android:notificationTimeout="100" />
+              android:accessibilityEventTypes="typeAllMask" android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true" android:canRetrieveWindowContent="true" android:notificationTimeout="100" />
           EOF
 
           cat << 'EOF' > app/src/main/AndroidManifest.xml
@@ -104,27 +83,16 @@ jobs:
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
               <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-              <application
-                  android:label="Wednesday"
-                  android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
+              <application android:label="Wednesday" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
-                  <service
-                      android:name=".WednesdayService"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.accessibilityservice.AccessibilityService" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.accessibilityservice"
-                          android:resource="@xml/service_config" />
+                  <service android:name=".WednesdayService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+                      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/service_config" />
                   </service>
               </application>
           </manifest>
@@ -133,85 +101,49 @@ jobs:
           cat << 'EOF' > app/src/main/java/com/example/wednesday/WednesdayService.kt
           package com.example.wednesday
 
-          import android.accessibilityservice.AccessibilityService
-          import android.accessibilityservice.GestureDescription
+          import android.accessibilityservice.*
           import android.graphics.Path
-          import android.os.Build
-          import android.os.Bundle
-          import android.view.accessibility.AccessibilityEvent
-          import android.view.accessibility.AccessibilityNodeInfo
+          import android.os.*
+          import android.view.accessibility.*
 
           class WednesdayService : AccessibilityService() {
-              companion object {
-                  var instance: WednesdayService? = null
-              }
-              override fun onServiceConnected() {
-                  super.onServiceConnected()
-                  instance = this
-              }
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              companion object { var instance: WednesdayService? = null }
+              override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+              override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
               override fun onInterrupt() {}
 
               fun clickByText(text: String): Boolean {
-                  val rootNode = rootInActiveWindow ?: return false
-                  val nodes = rootNode.findAccessibilityNodeInfosByText(text)
-                  for (node in nodes) {
-                      if (node.isClickable) {
-                          node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                          return true
-                      }
-                      var parent = node.parent
-                      while (parent != null) {
-                          if (parent.isClickable) {
-                              parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                              return true
-                          }
-                          parent = parent.parent
+                  val root = rootInActiveWindow ?: return false
+                  for (node in root.findAccessibilityNodeInfosByText(text)) {
+                      var cur: AccessibilityNodeInfo? = node
+                      while (cur != null) {
+                          if (cur.isClickable) { cur.performAction(AccessibilityNodeInfo.ACTION_CLICK); return true }
+                          cur = cur.parent
                       }
                   }
                   return false
               }
 
               fun typeText(text: String): Boolean {
-                  val rootNode = rootInActiveWindow ?: return false
-                  val focused = rootNode.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                  if (focused != null && focused.isEditable) {
-                      val args = Bundle().apply {
-                          putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-                      }
-                      focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                      return true
-                  }
-                  return false
+                  val f = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+                  if (!f.isEditable) return false
+                  val b = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+                  return f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
               }
 
-              fun scrollDown() {
+              fun swipe(down: Boolean) {
                   val dm = resources.displayMetrics
                   val x = dm.widthPixels / 2f
-                  val path = Path().apply {
-                      moveTo(x, dm.heightPixels * 0.75f)
-                      lineTo(x, dm.heightPixels * 0.25f)
+                  val p = Path().apply {
+                      moveTo(x, dm.heightPixels * if (down) 0.75f else 0.25f)
+                      lineTo(x, dm.heightPixels * if (down) 0.25f else 0.75f)
                   }
-                  dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 300)).build(), null, null)
-              }
-
-              fun scrollUp() {
-                  val dm = resources.displayMetrics
-                  val x = dm.widthPixels / 2f
-                  val path = Path().apply {
-                      moveTo(x, dm.heightPixels * 0.25f)
-                      lineTo(x, dm.heightPixels * 0.75f)
-                  }
-                  dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 300)).build(), null, null)
+                  dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 300)).build(), null, null)
               }
 
               fun goHome() = performGlobalAction(GLOBAL_ACTION_HOME)
               fun goBack() = performGlobalAction(GLOBAL_ACTION_BACK)
-              fun lockScreen() {
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                      performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
-                  }
-              }
+              fun lockScreen() { if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) }
           }
           EOF
 
@@ -219,37 +151,25 @@ jobs:
           package com.example.wednesday
 
           import android.Manifest
+          import android.annotation.SuppressLint
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.graphics.Color
-          import android.media.AudioFormat
-          import android.media.AudioRecord
-          import android.media.MediaRecorder
+          import android.media.*
           import android.net.Uri
-          import android.os.Bundle
-          import android.os.Handler
-          import android.os.Looper
+          import android.os.*
           import android.provider.Settings
-          import android.speech.tts.TextToSpeech
-          import android.speech.tts.UtteranceProgressListener
+          import android.speech.tts.*
           import android.util.Base64
           import android.view.Gravity
-          import android.widget.Button
-          import android.widget.EditText
-          import android.widget.LinearLayout
-          import android.widget.TextView
-          import android.widget.Toast
+          import android.widget.*
           import androidx.appcompat.app.AppCompatActivity
           import androidx.core.app.ActivityCompat
           import androidx.core.content.ContextCompat
-          import org.json.JSONArray
-          import org.json.JSONObject
-          import java.io.ByteArrayOutputStream
-          import java.io.OutputStreamWriter
-          import java.net.HttpURLConnection
-          import java.net.URL
-          import java.nio.ByteBuffer
-          import java.nio.ByteOrder
+          import org.json.*
+          import java.io.*
+          import java.net.*
+          import java.nio.*
           import java.util.Locale
           import kotlin.concurrent.thread
           import kotlin.math.abs
@@ -257,60 +177,34 @@ jobs:
           class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
               private lateinit var tts: TextToSpeech
               private lateinit var statusText: TextView
-              private lateinit var listenBtn: Button
               private val handler = Handler(Looper.getMainLooper())
-
               @Volatile private var isRunning = true
               @Volatile private var isSpeaking = false
               @Volatile private var isProcessing = false
               @Volatile private var autoListen = true
-              private var workingEndpoint: Pair<String, Boolean>? = null
-              private var listenerStarted = false
+              private var workingEp: Pair<String, Boolean>? = null
+              private var micStarted = false
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-
                   val prefs = getSharedPreferences("wednesday_prefs", MODE_PRIVATE)
 
                   val layout = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER
-                      setBackgroundColor(Color.BLACK)
-                      setPadding(48, 48, 48, 48)
+                      orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                      setBackgroundColor(Color.BLACK); setPadding(48, 48, 48, 48)
                   }
-
-                  val title = TextView(this).apply {
-                      text = "WEDNESDAY AI v4.0"
-                      textSize = 28f
-                      setTextColor(Color.WHITE)
-                      gravity = Gravity.CENTER
-                  }
-
-                  statusText = TextView(this).apply {
-                      text = "Silent Listening Ready... Bol kar kuch bhi puchhein"
-                      textSize = 16f
-                      setTextColor(Color.LTGRAY)
-                      gravity = Gravity.CENTER
-                      setPadding(0, 24, 0, 36)
-                  }
-
-                  val apiInput = EditText(this).apply {
-                      hint = "Paste Gemini API Key here"
-                      setHintTextColor(Color.GRAY)
-                      setTextColor(Color.WHITE)
-                      setText(prefs.getString("api_key", ""))
-                  }
-
-                  val saveKeyBtn = Button(this).apply {
+                  val title = TextView(this).apply { text = "WEDNESDAY AI v4.0"; textSize = 28f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
+                  statusText = TextView(this).apply { text = "Silent Listening Ready..."; textSize = 16f; setTextColor(Color.LTGRAY); gravity = Gravity.CENTER; setPadding(0, 24, 0, 36) }
+                  val apiInput = EditText(this).apply { hint = "Paste Gemini API Key here"; setHintTextColor(Color.GRAY); setTextColor(Color.WHITE); setText(prefs.getString("api_key", "")) }
+                  val saveBtn = Button(this).apply {
                       text = "Save API Key (Private on Phone)"
                       setOnClickListener {
-                          workingEndpoint = null
+                          workingEp = null
                           prefs.edit().putString("api_key", apiInput.text.toString().trim()).apply()
                           Toast.makeText(this@MainActivity, "API Key Saved!", Toast.LENGTH_SHORT).show()
                       }
                   }
-
-                  listenBtn = Button(this).apply {
+                  val micBtn = Button(this).apply {
                       text = "Silent Mic: ON (No Beep)"
                       setOnClickListener {
                           autoListen = !autoListen
@@ -318,23 +212,208 @@ jobs:
                           statusText.text = if (autoListen) "Silent Listening..." else "Mic Paused"
                       }
                   }
-
                   val accessBtn = Button(this).apply {
                       text = "Enable Phone Control (Accessibility)"
-                      setOnClickListener {
-                          startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                      }
+                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                   }
 
-                  layout.addView(title)
-                  layout.addView(statusText)
-                  layout.addView(apiInput)
-                  layout.addView(saveKeyBtn)
-                  layout.addView(listenBtn)
-                  layout.addView(accessBtn)
+                  listOf(title, statusText, apiInput, saveBtn, micBtn, accessBtn).forEach { layout.addView(it) }
                   setContentView(layout)
-
                   tts = TextToSpeech(this, this)
 
                   if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                      ActivityCompat.requestPermissions(this, arrayOf(
+                      ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                  } else startSilentMic()
+              }
+
+              override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, gr: IntArray) {
+                  super.onRequestPermissionsResult(rc, p, gr)
+                  if (rc == 1 && gr.isNotEmpty() && gr[0] == PackageManager.PERMISSION_GRANTED) startSilentMic()
+              }
+
+              override fun onInit(status: Int) {
+                  if (status == TextToSpeech.SUCCESS) {
+                      tts.setSpeechRate(1.02f); tts.setPitch(1.12f)
+                      tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                          override fun onStart(id: String?) { isSpeaking = true }
+                          override fun onDone(id: String?) { handler.postDelayed({ isSpeaking = false }, 350) }
+                          override fun onError(id: String?) { isSpeaking = false }
+                      })
+                  }
+              }
+
+              private fun speak(text: String) {
+                  isSpeaking = true
+                  runOnUiThread { statusText.text = "Wednesday: $text" }
+                  tts.language = when {
+                      text.any { it in '\u0A80'..'\u0AFF' } -> Locale("gu", "IN")
+                      text.any { it in '\u0900'..'\u097F' } -> Locale("hi", "IN")
+                      else -> Locale("en", "IN")
+                  }
+                  tts.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "wed_utt")
+              }
+
+              @SuppressLint("MissingPermission")
+              private fun startSilentMic() {
+                  if (micStarted) return
+                  micStarted = true
+                  thread(isDaemon = true) {
+                      val sr = 16000
+                      val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(4096)
+                      val rec = try { AudioRecord(MediaRecorder.AudioSource.MIC, sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2) } catch (_: Exception) { null } ?: return@thread
+                      if (rec.state != AudioRecord.STATE_INITIALIZED) return@thread
+                      rec.startRecording()
+
+                      val chunk = ShortArray(1024)
+                      val pre = ArrayDeque<ByteArray>()
+                      var pcm = ByteArrayOutputStream()
+                      var active = false; var silent = 0; var voiced = 0
+
+                      while (isRunning) {
+                          val n = rec.read(chunk, 0, chunk.size)
+                          if (n <= 0) continue
+                          if (!autoListen || isSpeaking || isProcessing) {
+                              active = false; silent = 0; voiced = 0; pre.clear(); pcm.reset(); continue
+                          }
+                          var sum = 0L; for (i in 0 until n) sum += abs(chunk[i].toInt())
+                          val avg = sum / n
+                          val raw = ByteArray(n * 2)
+                          for (i in 0 until n) { val v = chunk[i].toInt(); raw[i * 2] = (v and 0xFF).toByte(); raw[i * 2 + 1] = ((v ushr 8) and 0xFF).toByte() }
+
+                          if (!active) {
+                              pre.addLast(raw); if (pre.size > 5) pre.removeFirst()
+                              if (avg > 850) {
+                                  active = true; silent = 0; voiced = 1; pcm = ByteArrayOutputStream()
+                                  for (b in pre) pcm.write(b); pre.clear()
+                                  runOnUiThread { statusText.text = "Sun rahi hoon..." }
+                              }
+                          } else {
+                              pcm.write(raw); voiced++
+                              if (avg < 550) silent++ else silent = 0
+                              if (silent >= 20 || voiced >= 140) {
+                                  val data = pcm.toByteArray(); active = false; pcm.reset()
+                                  if (voiced >= 8) {
+                                      isProcessing = true
+                                      runOnUiThread { statusText.text = "Soch rahi hoon..." }
+                                      askGemini(Base64.encodeToString(toWav(data, sr), Base64.NO_WRAP))
+                                  } else runOnUiThread { statusText.text = "Silent Listening..." }
+                                  voiced = 0; silent = 0
+                              }
+                          }
+                      }
+                      try { rec.stop(); rec.release() } catch (_: Exception) {}
+                  }
+              }
+
+              private fun toWav(pcm: ByteArray, sr: Int): ByteArray {
+                  val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+                      put("RIFF".toByteArray()); putInt(pcm.size + 36); put("WAVEfmt ".toByteArray()); putInt(16)
+                      putShort(1.toShort()); putShort(1.toShort()); putInt(sr); putInt(sr * 2)
+                      putShort(2.toShort()); putShort(16.toShort()); put("data".toByteArray()); putInt(pcm.size)
+                  }.array()
+                  return h + pcm
+              }
+
+              private fun askGemini(b64Wav: String) {
+                  val key = getSharedPreferences("wednesday_prefs", MODE_PRIVATE).getString("api_key", "")?.trim() ?: ""
+                  if (key.isEmpty()) { isProcessing = false; speak("Please paste your Gemini API key first, sir."); return }
+
+                  val prompt = """
+                      You are Wednesday, a smart female AI assistant like Jarvis. Call the user "sir".
+                      Listen to the audio (Hindi, Gujarati, or English). Reply in the SAME language (Hindi in Devanagari, Gujarati in Gujarati script, English in English).
+                      If only background noise/silence, return {"reply":"","action":"NONE","target":""}.
+                      Else return ONLY JSON: {"reply":"spoken reply","action":"ACTION","target":"value"}
+                      Actions: NONE, OPEN_APP(app name), PLAY_MUSIC(song), SEARCH(query), CALL(number), WHATSAPP_MSG(number|msg), CLICK(text), TYPE(text), SCROLL_DOWN, SCROLL_UP, HOME, BACK, LOCK_SCREEN.
+                  """.trimIndent()
+
+                  val body = JSONObject().apply {
+                      put("contents", JSONArray().put(JSONObject().apply {
+                          put("role", "user")
+                          put("parts", JSONArray().apply {
+                              put(JSONObject().put("text", prompt))
+                              put(JSONObject().put("inlineData", JSONObject().put("mimeType", "audio/wav").put("data", b64Wav)))
+                          })
+                      }))
+                      put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
+                  }.toString()
+
+                  try {
+                      val eps = mutableListOf<Pair<String, Boolean>>()
+                      workingEp?.let { eps.add(it) }
+                      if (key.startsWith("AQ.")) {
+                          eps.add("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=$key" to false)
+                          eps.add("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key=$key" to false)
+                      }
+                      eps.add("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent" to true)
+                      eps.add("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent" to true)
+                      eps.add("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent" to true)
+
+                      var ok: String? = null; var lastErr = "API error"
+                      for (ep in eps) {
+                          val (c, r) = post(ep.first, key, ep.second, body)
+                          if (c == 200) { workingEp = ep; ok = r; break } else lastErr = "HTTP $c: ${r.take(100)}"
+                      }
+                      if (ok == null) {
+                          runOnUiThread { statusText.text = lastErr; speak("Sorry sir, API error.") }
+                          isProcessing = false; return
+                      }
+                      val txt = JSONObject(ok).getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
+                          .getJSONArray("parts").getJSONObject(0).getString("text").replace("```json", "").replace("```", "").trim()
+                      val j = JSONObject(txt)
+                      val reply = j.optString("reply", "")
+                      runOnUiThread {
+                          if (reply.isNotBlank()) speak(reply) else statusText.text = "Silent Listening..."
+                          runAction(j.optString("action", "NONE"), j.optString("target", ""))
+                      }
+                  } catch (e: Exception) {
+                      runOnUiThread { statusText.text = "Err: ${e.message}"; speak("Sorry sir, connection issue.") }
+                  } finally { isProcessing = false }
+              }
+
+              private fun post(url: String, key: String, hdr: Boolean, body: String): Pair<Int, String> = try {
+                  val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                      requestMethod = "POST"; connectTimeout = 15000; readTimeout = 25000; doOutput = true
+                      setRequestProperty("Content-Type", "application/json")
+                      if (hdr) setRequestProperty("x-goog-api-key", key)
+                  }
+                  OutputStreamWriter(c.outputStream).use { it.write(body) }
+                  val code = c.responseCode
+                  code to ((if (code == 200) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "HTTP $code")
+              } catch (e: Exception) { 0 to (e.message ?: "Net err") }
+
+              private fun runAction(a: String, t: String) {
+                  when (a) {
+                      "OPEN_APP" -> packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+                          .firstOrNull { packageManager.getApplicationLabel(it).toString().lowercase(Locale.ROOT).contains(t.lowercase(Locale.ROOT)) }
+                          ?.let { packageManager.getLaunchIntentForPackage(it.packageName) }
+                          ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }?.let { startActivity(it) }
+                      "PLAY_MUSIC" -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(t)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                      "SEARCH" -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(t)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                      "CALL" -> startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$t")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                      "WHATSAPP_MSG" -> t.split("|").takeIf { it.size == 2 }?.let { p ->
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?phone=${p[0].trim()}&text=${Uri.encode(p[1].trim())}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                          handler.postDelayed({ WednesdayService.instance?.clickByText("Send") }, 2500)
+                      }
+                      "CLICK" -> WednesdayService.instance?.clickByText(t)
+                      "TYPE" -> WednesdayService.instance?.typeText(t)
+                      "SCROLL_DOWN" -> WednesdayService.instance?.swipe(true)
+                      "SCROLL_UP" -> WednesdayService.instance?.swipe(false)
+                      "HOME" -> WednesdayService.instance?.goHome()
+                      "BACK" -> WednesdayService.instance?.goBack()
+                      "LOCK_SCREEN" -> WednesdayService.instance?.lockScreen()
+                  }
+              }
+
+              override fun onDestroy() { super.onDestroy(); isRunning = false; tts.shutdown() }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle assembleDebug
+
+      - name: Upload Wednesday APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wednesday-v4-FINAL-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
