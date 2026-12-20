@@ -23,7 +23,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate Wednesday v3.1 AI App
+      - name: Generate Wednesday v3.2 Silent AI App
         run: |
           mkdir -p app/src/main/java/com/example/wednesday
           mkdir -p app/src/main/res/xml
@@ -71,8 +71,8 @@ jobs:
                   applicationId "com.example.wednesday"
                   minSdk 24
                   targetSdk 34
-                  versionCode 4
-                  versionName "3.1"
+                  versionCode 5
+                  versionName "3.2"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -218,9 +218,11 @@ jobs:
           package com.example.wednesday
 
           import android.Manifest
+          import android.content.Context
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.graphics.Color
+          import android.media.AudioManager
           import android.net.Uri
           import android.os.Bundle
           import android.os.Handler
@@ -251,6 +253,7 @@ jobs:
           class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
               private lateinit var tts: TextToSpeech
               private lateinit var speechRecognizer: SpeechRecognizer
+              private lateinit var audioManager: AudioManager
               private lateinit var statusText: TextView
               private lateinit var langBtn: Button
               private val handler = Handler(Looper.getMainLooper())
@@ -259,6 +262,7 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
                   val prefs = getSharedPreferences("wednesday_prefs", MODE_PRIVATE)
 
@@ -270,7 +274,7 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "WEDNESDAY AI v3.1"
+                      text = "WEDNESDAY AI v3.2"
                       textSize = 28f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -340,6 +344,15 @@ jobs:
                   handler.postDelayed({ startListening() }, 1000)
               }
 
+              private fun muteBeep(mute: Boolean) {
+                  val flag = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+                  try {
+                      audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, flag, 0)
+                      audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, flag, 0)
+                      audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, 0)
+                  } catch (_: Exception) {}
+              }
+
               override fun onInit(status: Int) {
                   if (status == TextToSpeech.SUCCESS) {
                       tts.setSpeechRate(1.0f)
@@ -348,11 +361,11 @@ jobs:
                           override fun onStart(utteranceId: String?) { isSpeaking = true }
                           override fun onDone(utteranceId: String?) {
                               isSpeaking = false
-                              handler.postDelayed({ startListening() }, 400)
+                              handler.postDelayed({ startListening() }, 500)
                           }
                           override fun onError(utteranceId: String?) {
                               isSpeaking = false
-                              handler.postDelayed({ startListening() }, 400)
+                              handler.postDelayed({ startListening() }, 500)
                           }
                       })
                   }
@@ -360,197 +373,5 @@ jobs:
 
               private fun speak(text: String) {
                   isSpeaking = true
-                  runOnUiThread { statusText.text = "Wednesday: $text" }
-
-                  val locale = when {
-                      text.any { it in '\u0A80'..'\u0AFF' } -> Locale("gu", "IN")
-                      text.any { it in '\u0900'..'\u097F' } -> Locale("hi", "IN")
-                      else -> Locale("en", "IN")
-                  }
-                  tts.language = locale
-                  tts.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "wed_utt")
-              }
-
-              private fun setupSpeechRecognizer() {
-                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-                  speechRecognizer.setRecognitionListener(object : RecognitionListener {
-                      override fun onResults(results: Bundle?) {
-                          if (isSpeaking) return
-                          val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
-                          if (spoken.isBlank()) {
-                              handler.postDelayed({ startListening() }, 400)
-                              return
-                          }
-                          statusText.text = "You: $spoken"
-                          askGemini(spoken)
-                      }
-                      override fun onError(error: Int) {
-                          if (!isSpeaking) handler.postDelayed({ startListening() }, 600)
-                      }
-                      override fun onReadyForSpeech(params: Bundle?) {}
-                      override fun onBeginningOfSpeech() {}
-                      override fun onRmsChanged(rmsdB: Float) {}
-                      override fun onBufferReceived(buffer: ByteArray?) {}
-                      override fun onEndOfSpeech() {}
-                      override fun onPartialResults(partialResults: Bundle?) {}
-                      override fun onEvent(eventType: Int, params: Bundle?) {}
-                  })
-              }
-
-              private fun askGemini(userSpeech: String) {
-                  val apiKey = getSharedPreferences("wednesday_prefs", MODE_PRIVATE).getString("api_key", "")?.trim() ?: ""
-                  if (apiKey.isEmpty()) {
-                      speak("Please paste your Gemini API key first, sir.")
-                      return
-                  }
-
-                  thread {
-                      try {
-                          val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
-                          val conn = (url.openConnection() as HttpURLConnection).apply {
-                              requestMethod = "POST"
-                              setRequestProperty("Content-Type", "application/json")
-                              setRequestProperty("x-goog-api-key", apiKey)
-                              doOutput = true
-                          }
-
-                          val systemPrompt = """
-                              You are Wednesday, a smart female AI assistant like Jarvis. Call the user "sir".
-                              You understand and speak Hindi (in Devanagari), Gujarati (in Gujarati script), and English. Reply in the same language the user used.
-                              Always return ONLY valid JSON in this exact format:
-                              {"reply": "your spoken response here", "action": "ACTION_NAME", "target": "value"}
-                              Allowed actions:
-                              - NONE (just talking, answering questions, telling stories)
-                              - OPEN_APP (target = app name like whatsapp, youtube, instagram)
-                              - PLAY_MUSIC (target = song name)
-                              - SEARCH (target = google search query)
-                              - CALL (target = phone number)
-                              - WHATSAPP_MSG (target = "phone_number|message_text")
-                              - CLICK (target = text on screen to tap)
-                              - TYPE (target = text to type)
-                              - SCROLL_DOWN, SCROLL_UP, HOME, BACK (target = "")
-                          """.trimIndent()
-
-                          val body = JSONObject().apply {
-                              put("contents", JSONArray().put(JSONObject().apply {
-                                  put("parts", JSONArray().put(JSONObject().put("text", "$systemPrompt\n\nUser said: $userSpeech")))
-                              }))
-                              put("generationConfig", JSONObject().apply {
-                                  put("responseMimeType", "application/json")
-                              })
-                          }
-
-                          OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
-
-                          val code = conn.responseCode
-                          if (code != 200) {
-                              val err = conn.errorStream?.bufferedReader()?.readText() ?: "HTTP $code"
-                              runOnUiThread {
-                                  statusText.text = "Error $code: ${err.take(150)}"
-                                  speak("Sir, API error $code")
-                              }
-                              return@thread
-                          }
-
-                          val responseText = conn.inputStream.bufferedReader().readText()
-                          val rawText = JSONObject(responseText)
-                              .getJSONArray("candidates").getJSONObject(0)
-                              .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
-                              .getString("text")
-                              .replace("```json", "").replace("```", "").trim()
-
-                          val aiJson = JSONObject(rawText)
-                          val reply = aiJson.optString("reply", "Yes sir")
-                          val action = aiJson.optString("action", "NONE")
-                          val target = aiJson.optString("target", "")
-
-                          runOnUiThread {
-                              speak(reply)
-                              executeAction(action, target)
-                          }
-                      } catch (e: Exception) {
-                          runOnUiThread {
-                              statusText.text = "Error: ${e.message}"
-                              speak("Sorry sir, I had a connection issue.")
-                          }
-                      }
-                  }
-              }
-
-              private fun executeAction(action: String, target: String) {
-                  when (action) {
-                      "OPEN_APP" -> openAppByName(target.lowercase(Locale.ROOT))
-                      "PLAY_MUSIC" -> {
-                          val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(target)}"))
-                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                          startActivity(intent)
-                      }
-                      "SEARCH" -> {
-                          val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(target)}"))
-                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                          startActivity(intent)
-                      }
-                      "CALL" -> {
-                          val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$target"))
-                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                          startActivity(intent)
-                      }
-                      "WHATSAPP_MSG" -> {
-                          val parts = target.split("|")
-                          if (parts.size == 2) {
-                              val url = "https://api.whatsapp.com/send?phone=${parts[0].trim()}&text=${Uri.encode(parts[1].trim())}"
-                              val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                              intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                              startActivity(intent)
-                              handler.postDelayed({ WednesdayService.instance?.clickByText("Send") }, 2500)
-                          }
-                      }
-                      "CLICK" -> WednesdayService.instance?.clickByText(target)
-                      "TYPE" -> WednesdayService.instance?.typeText(target)
-                      "SCROLL_DOWN" -> WednesdayService.instance?.scrollDown()
-                      "SCROLL_UP" -> WednesdayService.instance?.scrollUp()
-                      "HOME" -> WednesdayService.instance?.goHome()
-                      "BACK" -> WednesdayService.instance?.goBack()
-                  }
-              }
-
-              private fun openAppByName(name: String) {
-                  val pm = packageManager
-                  for (app in pm.getInstalledApplications(PackageManager.GET_META_DATA)) {
-                      if (pm.getApplicationLabel(app).toString().lowercase(Locale.ROOT).contains(name)) {
-                          pm.getLaunchIntentForPackage(app.packageName)?.let {
-                              it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                              startActivity(it)
-                          }
-                          return
-                      }
-                  }
-              }
-
-              private fun startListening() {
-                  if (isSpeaking) return
-                  try {
-                      val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                          putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                          putExtra(RecognizerIntent.EXTRA_LANGUAGE, currentLang)
-                      }
-                      speechRecognizer.startListening(intent)
-                  } catch (_: Exception) {}
-              }
-
-              override fun onDestroy() {
-                  super.onDestroy()
-                  tts.shutdown()
-                  speechRecognizer.destroy()
-              }
-          }
-          EOF
-
-      - name: Build APK
-        run: gradle assembleDebug
-
-      - name: Upload Wednesday APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Wednesday-APK-v3.1-AI
-          path: app/build/outputs/apk/debug/app-debug.apk
+                  muteBeep(false)
+                  runOnUiThread { statusText.
