@@ -1,0 +1,346 @@
+name: Build Wednesday APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate Wednesday App Files
+        run: |
+          mkdir -p app/src/main/java/com/example/wednesday
+          mkdir -p app/src/main/res/xml
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Wednesday"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.5.0' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.example.wednesday'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.example.wednesday"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.13.1'
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/service_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="100" />
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <queries>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService" />
+                  </intent>
+              </queries>
+              <application
+                  android:label="Wednesday"
+                  android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".WednesdayService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/service_config" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/wednesday/WednesdayService.kt
+          package com.example.wednesday
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.graphics.Path
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+
+          class WednesdayService : AccessibilityService() {
+              companion object {
+                  var instance: WednesdayService? = null
+              }
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  instance = this
+              }
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+
+              fun clickByText(text: String): Boolean {
+                  val rootNode = rootInActiveWindow ?: return false
+                  val nodes = rootNode.findAccessibilityNodeInfosByText(text)
+                  for (node in nodes) {
+                      if (node.isClickable) {
+                          node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                          return true
+                      }
+                      var parent = node.parent
+                      while (parent != null) {
+                          if (parent.isClickable) {
+                              parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                              return true
+                          }
+                          parent = parent.parent
+                      }
+                  }
+                  return false
+              }
+
+              fun tapAt(x: Float, y: Float) {
+                  val path = Path().apply { moveTo(x, y) }
+                  val gesture = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 100))
+                      .build()
+                  dispatchGesture(gesture, null, null)
+              }
+
+              fun goHome() = performGlobalAction(GLOBAL_ACTION_HOME)
+              fun goBack() = performGlobalAction(GLOBAL_ACTION_BACK)
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/wednesday/MainActivity.kt
+          package com.example.wednesday
+
+          import android.Manifest
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.speech.tts.TextToSpeech
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.app.ActivityCompat
+          import androidx.core.content.ContextCompat
+          import java.util.Locale
+
+          class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+              private lateinit var tts: TextToSpeech
+              private lateinit var speechRecognizer: SpeechRecognizer
+              private lateinit var statusText: TextView
+              private var isAwake = false
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val layout = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setBackgroundColor(Color.BLACK)
+                      setPadding(48, 48, 48, 48)
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "WEDNESDAY"
+                      textSize = 32f
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                  }
+
+                  statusText = TextView(this).apply {
+                      text = "Say 'Wednesday' to activate..."
+                      textSize = 16f
+                      setTextColor(Color.LTGRAY)
+                      gravity = Gravity.CENTER
+                      setPadding(0, 32, 0, 64)
+                  }
+
+                  val accessBtn = Button(this).apply {
+                      text = "Enable Phone Control (Accessibility)"
+                      setOnClickListener {
+                          startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                      }
+                  }
+
+                  layout.addView(title)
+                  layout.addView(statusText)
+                  layout.addView(accessBtn)
+                  setContentView(layout)
+
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                  }
+
+                  tts = TextToSpeech(this, this)
+                  setupSpeechRecognizer()
+                  startListening()
+              }
+
+              override fun onInit(status: Int) {
+                  if (status == TextToSpeech.SUCCESS) {
+                      tts.language = Locale("en", "IN")
+                      val femaleVoice = tts.voices?.firstOrNull {
+                          it.locale.language == "en" && (it.name.contains("female", true) || it.name.contains("enc", true) || it.name.contains("sfg", true))
+                      }
+                      if (femaleVoice != null) tts.voice = femaleVoice else tts.setPitch(1.15f)
+                      tts.setSpeechRate(1.0f)
+                  }
+              }
+
+              private fun speak(text: String) {
+                  tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, null)
+              }
+
+              private fun setupSpeechRecognizer() {
+                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+                  speechRecognizer.setRecognitionListener(object : RecognitionListener {
+                      override fun onResults(results: Bundle?) {
+                          val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.lowercase(Locale.ROOT) ?: ""
+                          statusText.text = "Heard: $spoken"
+
+                          if (spoken.contains("wednesday")) {
+                              isAwake = true
+                              speak("Yes sir")
+                              statusText.text = "Wednesday: Yes sir"
+                          } else if (isAwake) {
+                              handleCommand(spoken)
+                              isAwake = false
+                          }
+                          startListening()
+                      }
+                      override fun onError(error: Int) { startListening() }
+                      override fun onReadyForSpeech(params: Bundle?) {}
+                      override fun onBeginningOfSpeech() {}
+                      override fun onRmsChanged(rmsdB: Float) {}
+                      override fun onBufferReceived(buffer: ByteArray?) {}
+                      override fun onEndOfSpeech() {}
+                      override fun onPartialResults(partialResults: Bundle?) {}
+                      override fun onEvent(eventType: Int, params: Bundle?) {}
+                  })
+              }
+
+              private fun handleCommand(command: String) {
+                  when {
+                      command.contains("home") -> {
+                          speak("Going home, sir")
+                          WednesdayService.instance?.goHome()
+                      }
+                      command.contains("back") -> {
+                          WednesdayService.instance?.goBack()
+                      }
+                      command.contains("click") -> {
+                          val target = command.replace("click", "").trim()
+                          val ok = WednesdayService.instance?.clickByText(target) ?: false
+                          if (!ok) speak("Could not find $target, sir")
+                      }
+                  }
+              }
+
+              private fun startListening() {
+                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                  }
+                  speechRecognizer.startListening(intent)
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  tts.shutdown()
+                  speechRecognizer.destroy()
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle assembleDebug
+
+      - name: Upload Wednesday APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wednesday-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
